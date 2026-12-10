@@ -14,6 +14,7 @@
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.element
+import ifcopenshell.util.unit
 import uuid
 import numpy as np
 import os
@@ -123,7 +124,10 @@ class CityGMLGenerator:
             self.eastings = mc.Eastings
             self.northings = mc.Northings
             self.orthogonal_height = mc.OrthogonalHeight
-            self.scale = mc.Scale if mc.Scale else 1.0
+            # Scale converts project length units to map units, but IfcOpenShell
+            # returns geometry in metres, so convert metres back to project units first.
+            unit_scale = ifcopenshell.util.unit.calculate_unit_scale(self.model)
+            self.scale = (mc.Scale if mc.Scale else 1.0) / unit_scale
 
             if getattr(mc, 'XAxisAbscissa', None) is not None and getattr(mc, 'XAxisOrdinate', None) is not None:
                 cos_r = mc.XAxisAbscissa
