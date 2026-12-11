@@ -126,8 +126,9 @@ class CityGMLGenerator:
             self.orthogonal_height = mc.OrthogonalHeight
             # Scale converts project length units to map units, but IfcOpenShell
             # returns geometry in metres, so convert metres back to project units first.
+            # Without a Scale, keep the geometry in metres.
             unit_scale = ifcopenshell.util.unit.calculate_unit_scale(self.model)
-            self.scale = (mc.Scale if mc.Scale else 1.0) / unit_scale
+            self.scale = mc.Scale / unit_scale if mc.Scale else 1.0
 
             if getattr(mc, 'XAxisAbscissa', None) is not None and getattr(mc, 'XAxisOrdinate', None) is not None:
                 cos_r = mc.XAxisAbscissa
