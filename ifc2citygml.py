@@ -14,6 +14,7 @@
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.element
+import ifcopenshell.util.unit
 import uuid
 import numpy as np
 import os
@@ -42,6 +43,17 @@ SOLID_REPRESENTATION_TYPES = {
     "Clipping",     # Boolean results (Solid - Solid)
     "BoundingBox"   # Simplified solid box
 }
+
+# CityGML uom per IFC unit type for properties exported as gen:MeasureAttribute.
+# Lengths, areas, volumes and masses are converted to SI units; angles keep their unit.
+MEASURE_UOMS = {
+    "LENGTHUNIT": "m",
+    "AREAUNIT": "m2",
+    "VOLUMEUNIT": "m3",
+    "MASSUNIT": "kg",
+    "THERMALTRANSMITTANCEUNIT": "W/(m2.K)",
+}
+SI_SCALED_UNIT_TYPES = {"LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT", "MASSUNIT"}
 
 class CityGMLGenerator:
     def __init__(self, input_path, output_path, no_references=False, reorient_shells=False, no_properties=False, georef_oktoberfest=False, list_unmapped_doors_windows=False, unrelated_doors_windows_in_dummy_bce=False, no_generic_attribute_sets=False, pset_names_as_prefixes=False, no_storeys=False, no_appearances=False, xoffset=0.0, yoffset=0.0, zoffset=0.0):
@@ -171,6 +183,8 @@ class CityGMLGenerator:
         if getattr(self, 'no_properties', False):
             return
         psets = ifcopenshell.util.element.get_psets(ifc_element)
+        # The IFC entity of each property, to look up its unit
+        prop_entities = self._property_entities(ifc_element)
         
         # Check options
         no_generic_attribute_sets = getattr(self, 'no_generic_attribute_sets', False)
@@ -183,6 +197,12 @@ class CityGMLGenerator:
             valid_props = {k: v for k, v in properties.items() if v is not None and k != 'id'}
             if not valid_props:
                 continue
+            # Numeric values with an IFC unit become (value, uom) measures
+            for k, v in valid_props.items():
+                prop = prop_entities.get(pset_name, {}).get(k)
+                measure = self._property_measure(prop, v) if prop is not None else None
+                if measure:
+                    valid_props[k] = measure
 
             if no_generic_attribute_sets:
                 # Output properties as direct generic attributes without GenericAttributeSet wrapper
@@ -205,6 +225,36 @@ class CityGMLGenerator:
                     inner_attr_container = etree.SubElement(attr_set, f"{{{NSMAP['gen']}}}genericAttribute")
                     self._add_generic_attribute_value(inner_attr_container, prop_name, prop_value, pset_names_as_prefixes, pset_name)
 
+    def _property_entities(self, ifc_element):
+        """Property set name -> property or quantity name -> IFC entity, the type's sets
+        first and the occurrence's over them, as get_psets merges them."""
+        found = {}
+        element_type = ifcopenshell.util.element.get_type(ifc_element)
+        definitions = list(getattr(element_type, 'HasPropertySets', None) or []) if element_type and element_type != ifc_element else []
+        definitions += [r.RelatingPropertyDefinition for r in getattr(ifc_element, 'IsDefinedBy', []) if r.is_a("IfcRelDefinesByProperties")]
+        for definition in definitions:
+            if definition.is_a("IfcPropertySet"):
+                found.setdefault(definition.Name, {}).update({p.Name: p for p in definition.HasProperties})
+            elif definition.is_a("IfcElementQuantity"):
+                found.setdefault(definition.Name, {}).update({q.Name: q for q in definition.Quantities})
+        return found
+
+    def _property_measure(self, prop, value):
+        """Return (value, uom) for a numeric property or quantity whose IFC unit has a CityGML uom, else None."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        unit = ifcopenshell.util.unit.get_property_unit(prop, self.model)
+        if unit is None:
+            return None
+        if unit.UnitType == "PLANEANGLEUNIT":
+            return value, "deg" if str(getattr(unit, 'Name', '')).upper() == "DEGREE" else "rad"
+        uom = MEASURE_UOMS.get(unit.UnitType)
+        if uom is None:
+            return None
+        if unit.UnitType in SI_SCALED_UNIT_TYPES:
+            value *= ifcopenshell.util.unit.get_unit_scale(unit)
+        return value, uom
+
     def _add_generic_attribute(self, parent, attr_name, attr_value):
         """Helper method to add a generic attribute directly to parent element."""
         gen_attr_container = etree.SubElement(parent, f"{{{NSMAP['core']}}}genericAttribute")
@@ -225,6 +275,14 @@ class CityGMLGenerator:
             an.text = full_name
             val = etree.SubElement(attr, f"{{{NSMAP['gen']}}}value")
             val.text = '1' if attr_value else '0'
+        elif isinstance(attr_value, tuple):
+            # (value, uom) from _property_measure
+            value, uom = attr_value
+            attr = etree.SubElement(parent, f"{{{NSMAP['gen']}}}MeasureAttribute")
+            an = etree.SubElement(attr, f"{{{NSMAP['gen']}}}name")
+            an.text = full_name
+            val = etree.SubElement(attr, f"{{{NSMAP['gen']}}}value", attrib={"uom": uom})
+            val.text = f"{value:.10g}"
         elif isinstance(attr_value, float):
             attr = etree.SubElement(parent, f"{{{NSMAP['gen']}}}DoubleAttribute")
             an = etree.SubElement(attr, f"{{{NSMAP['gen']}}}name")
