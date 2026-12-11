@@ -1329,6 +1329,11 @@ class CityGMLGenerator:
                     if r_name:
                         name_el = etree.SubElement(room_elem, f"{{{NSMAP['gml']}}}name")
                         name_el.text = r_name
+                    # IfcSpace Name is typically the room number and LongName the room name
+                    r_long_name = getattr(elem, 'LongName', None)
+                    if r_long_name and r_long_name != r_name:
+                        long_name_el = etree.SubElement(room_elem, f"{{{NSMAP['gml']}}}name")
+                        long_name_el.text = r_long_name
 
                     self.create_external_reference(room_elem, getattr(elem, 'GlobalId', 'UNKNOWN'))
                     
