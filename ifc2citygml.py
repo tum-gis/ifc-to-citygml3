@@ -14,7 +14,6 @@
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.element
-import uuid
 import numpy as np
 import os
 import argparse
@@ -44,7 +43,7 @@ SOLID_REPRESENTATION_TYPES = {
 }
 
 class CityGMLGenerator:
-    def __init__(self, input_path, output_path, no_references=False, reorient_shells=False, no_properties=False, georef_oktoberfest=False, list_unmapped_doors_windows=False, unrelated_doors_windows_in_dummy_bce=False, no_generic_attribute_sets=False, pset_names_as_prefixes=False, no_storeys=False, no_appearances=False, xoffset=0.0, yoffset=0.0, zoffset=0.0):
+    def __init__(self, input_path, output_path, no_references=False, reorient_shells=False, no_properties=False, georef_oktoberfest=False, list_unmapped_doors_windows=False, unrelated_doors_windows_in_dummy_bce=False, no_generic_attribute_sets=False, pset_names_as_prefixes=False, no_storeys=False, no_appearances=False, xoffset=0.0, yoffset=0.0, zoffset=0.0, gml_id_prefix="UUID_"):
         """Initialize the CityGML generator with input/output paths and processing options."""
         self.input_path = input_path
         self.filename = os.path.basename(input_path)
@@ -71,6 +70,9 @@ class CityGMLGenerator:
         self.xoffset = xoffset
         self.yoffset = yoffset
         self.zoffset = zoffset
+        # Prefix for deterministic document-order gml:id values
+        self.gml_id_prefix = gml_id_prefix
+        self._gml_id_counter = 0
         self.model = ifcopenshell.open(input_path)
         
         self.settings = ifcopenshell.geom.settings()
@@ -110,6 +112,11 @@ class CityGMLGenerator:
             self.orthogonal_height = 521.0
             self.srs_name = "EPSG:25832"
             print(f"Georeference set to Theresienwiese in Munich (EPSG:25832): E={self.eastings:.3f}, N={self.northings:.3f}, H={self.orthogonal_height}")
+
+    def _new_gml_id(self):
+        """Return a deterministic gml:id in document creation order."""
+        self._gml_id_counter += 1
+        return f"{self.gml_id_prefix}{self._gml_id_counter}"
 
     def _setup_georeferencing(self):
         """Extract georeferencing parameters from IFC model (IfcMapConversion, IfcProjectedCRS)."""
@@ -299,12 +306,12 @@ class CityGMLGenerator:
         # Generate geometry with surface IDs and per-face materials for multi-appearance support
         dw_is_solid = self.is_intended_solid(door_or_window)
         dw_polygons, dw_surface_ids, dw_face_materials = self.get_geometry_with_surface_ids(door_or_window)
-        dw_geometry_id = f"UUID_{uuid.uuid4()}" if dw_polygons else None
+        dw_geometry_id = self._new_gml_id() if dw_polygons else None
         
         # Add appearance if door/window has color information (before generic attributes)
         # Pass surface_ids and face_materials for per-face targeting
         if dw_geometry_id:
-            success, mat_count = self.add_appearance(dw_elem, door_or_window, f"DW_{id(door_or_window)}", dw_geometry_id, dw_surface_ids, dw_face_materials)
+            success, mat_count = self.add_appearance(dw_elem, door_or_window, f"DW_{dw_geometry_id}", dw_geometry_id, dw_surface_ids, dw_face_materials)
             if success:
                 materials_added = mat_count
         
@@ -397,7 +404,7 @@ class CityGMLGenerator:
         Also extracts per-face material information from IfcOpenShell.
         Returns a tuple: (polygons, surface_ids, face_materials) where:
         - polygons is a list of polygon coordinates
-        - surface_ids is a list of UUIDs corresponding to each polygon
+        - surface_ids is a list of gml:id values corresponding to each polygon
         - face_materials is a list of (r, g, b) tuples for each polygon (or None if no material)
         """
         try:
@@ -469,7 +476,7 @@ class CityGMLGenerator:
                 v_start = self.transform_vertex(raw_verts[idx[0]])
                 poly_coords.extend(v_start)
                 polygons.append(poly_coords)
-                surface_ids.append(f"UUID_{uuid.uuid4()}")
+                surface_ids.append(self._new_gml_id())
                 
                 # Get material for this face
                 face_idx = i // 3
@@ -903,7 +910,7 @@ class CityGMLGenerator:
             building_appearance_count = 0
             # Create cityObjectMember and Building for this IfcBuilding
             member = etree.SubElement(root, f"{{{NSMAP['core']}}}cityObjectMember")
-            building = etree.SubElement(member, f"{{{NSMAP['bldg']}}}Building", attrib={f"{{{NSMAP['gml']}}}id": f"UUID_{uuid.uuid4()}"})
+            building = etree.SubElement(member, f"{{{NSMAP['bldg']}}}Building", attrib={f"{{{NSMAP['gml']}}}id": self._new_gml_id()})
 
             # Building metadata: name/description and property sets
             b_desc = getattr(ifc_bldg, 'Description', None)
@@ -961,7 +968,7 @@ class CityGMLGenerator:
                 for wall in walls:
                     # Create BuildingConstructiveElement for the wall
                     cons_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingConstructiveElement")
-                    gml_id = f"UUID_{uuid.uuid4()}"
+                    gml_id = self._new_gml_id()
                     cons_elem = etree.SubElement(cons_prop, f"{{{NSMAP['bldg']}}}BuildingConstructiveElement", attrib={f"{{{NSMAP['gml']}}}id": gml_id})
                     self.element_gml_ids[wall] = gml_id
 
@@ -978,7 +985,7 @@ class CityGMLGenerator:
                     # Generate geometry with surface IDs and per-face materials for multi-appearance support
                     is_solid = self.is_intended_solid(wall)
                     polygons, surface_ids, face_materials = self.get_geometry_with_surface_ids(wall)
-                    geometry_id = f"UUID_{uuid.uuid4()}" if polygons else None
+                    geometry_id = self._new_gml_id() if polygons else None
                     
                     # Add appearance if element has color information (before generic attributes)
                     # Pass surface_ids and face_materials for per-face targeting
@@ -1051,7 +1058,7 @@ class CityGMLGenerator:
 
                 for elem in elements:
                     cons_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingConstructiveElement")
-                    gml_id = f"UUID_{uuid.uuid4()}"
+                    gml_id = self._new_gml_id()
                     cons_elem = etree.SubElement(cons_prop, f"{{{NSMAP['bldg']}}}BuildingConstructiveElement", attrib={f"{{{NSMAP['gml']}}}id": gml_id})
                     self.element_gml_ids[elem] = gml_id
 
@@ -1064,11 +1071,11 @@ class CityGMLGenerator:
 
                     self.create_external_reference(cons_elem, getattr(elem, 'GlobalId', 'UNKNOWN'))
                     
-                    # Generate geometry UUID early (needed for appearance)
+                    # Generate geometry gml:id early (needed for appearance)
                     is_solid = self.is_intended_solid(elem)
                     # Generate geometry with surface IDs for multi-appearance support
                     polygons, surface_ids, face_materials = self.get_geometry_with_surface_ids(elem)
-                    geometry_id = f"UUID_{uuid.uuid4()}" if polygons else None
+                    geometry_id = self._new_gml_id() if polygons else None
                     
                     # Add appearance if element has color information (before generic attributes)
                     # Pass surface_ids to enable multi-appearance targeting
@@ -1183,7 +1190,7 @@ class CityGMLGenerator:
                                 
                                 print(f"  Creating dummy BCE for storey '{storey_name}': ", end="", flush=True)
                                 dummy_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingConstructiveElement")
-                                dummy_gml_id = f"UUID_{uuid.uuid4()}"
+                                dummy_gml_id = self._new_gml_id()
                                 dummy_elem = etree.SubElement(dummy_prop, f"{{{NSMAP['bldg']}}}BuildingConstructiveElement", attrib={f"{{{NSMAP['gml']}}}id": dummy_gml_id})
                                 
                                 # Store reference for later use by Storey element
@@ -1212,7 +1219,7 @@ class CityGMLGenerator:
                             if unmapped_without_storey:
                                 print(f"  Creating fallback dummy BCE for elements without storey: ", end="", flush=True)
                                 dummy_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingConstructiveElement")
-                                dummy_gml_id = f"UUID_{uuid.uuid4()}"
+                                dummy_gml_id = self._new_gml_id()
                                 dummy_elem = etree.SubElement(dummy_prop, f"{{{NSMAP['bldg']}}}BuildingConstructiveElement", attrib={f"{{{NSMAP['gml']}}}id": dummy_gml_id})
                                 
                                 # Store reference with special key for unmapped elements
@@ -1248,7 +1255,7 @@ class CityGMLGenerator:
 
                 for elem in elements:
                     inst_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingInstallation")
-                    gml_id = f"UUID_{uuid.uuid4()}"
+                    gml_id = self._new_gml_id()
                     inst_elem = etree.SubElement(inst_prop, f"{{{NSMAP['bldg']}}}BuildingInstallation", attrib={f"{{{NSMAP['gml']}}}id": gml_id})
                     self.element_gml_ids[elem] = gml_id
 
@@ -1264,7 +1271,7 @@ class CityGMLGenerator:
                     # Generate geometry with surface IDs for multi-appearance support
                     is_solid = self.is_intended_solid(elem)
                     polygons, surface_ids, face_materials = self.get_geometry_with_surface_ids(elem)
-                    geometry_id = f"UUID_{uuid.uuid4()}" if polygons else None
+                    geometry_id = self._new_gml_id() if polygons else None
                     
                     # Add appearance if element has color information (before generic attributes)
                     # Pass surface_ids to enable multi-appearance targeting
@@ -1316,7 +1323,7 @@ class CityGMLGenerator:
                 print("IfcSpace: ", end="", flush=True)
                 for elem in rooms_list:
                     room_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingRoom")
-                    gml_id = f"UUID_{uuid.uuid4()}"
+                    gml_id = self._new_gml_id()
                     room_elem = etree.SubElement(room_prop, f"{{{NSMAP['bldg']}}}BuildingRoom", attrib={f"{{{NSMAP['gml']}}}id": gml_id})
                     # Track the gml:id for this room so we can create xlinks from Storeys
                     self.element_gml_ids[elem] = gml_id
@@ -1335,7 +1342,7 @@ class CityGMLGenerator:
                     # Generate geometry with surface IDs for multi-appearance support
                     is_solid = self.is_intended_solid(elem)
                     polygons, surface_ids, face_materials = self.get_geometry_with_surface_ids(elem)
-                    geometry_id = f"UUID_{uuid.uuid4()}" if polygons else None
+                    geometry_id = self._new_gml_id() if polygons else None
                     
                     # Add appearance if element has color information (before generic attributes)
                     # Pass surface_ids to enable multi-appearance targeting
@@ -1389,7 +1396,7 @@ class CityGMLGenerator:
 
                 for elem in elements:
                     furn_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingFurniture")
-                    gml_id = f"UUID_{uuid.uuid4()}"
+                    gml_id = self._new_gml_id()
                     furn_elem = etree.SubElement(furn_prop, f"{{{NSMAP['bldg']}}}BuildingFurniture", attrib={f"{{{NSMAP['gml']}}}id": gml_id})
                     self.element_gml_ids[elem] = gml_id
 
@@ -1405,7 +1412,7 @@ class CityGMLGenerator:
                     # Generate geometry with surface IDs for multi-appearance support
                     is_solid = self.is_intended_solid(elem)
                     polygons, surface_ids, face_materials = self.get_geometry_with_surface_ids(elem)
-                    geometry_id = f"UUID_{uuid.uuid4()}" if polygons else None
+                    geometry_id = self._new_gml_id() if polygons else None
                     
                     # Add appearance if element has color information (before generic attributes)
                     # Pass surface_ids to enable multi-appearance targeting
@@ -1465,7 +1472,7 @@ class CityGMLGenerator:
                     print("IfcBuildingStorey: ", end="", flush=True)
                     for storey in storeys_list:
                         storey_prop = etree.SubElement(building, f"{{{NSMAP['bldg']}}}buildingSubdivision")
-                        storey_elem = etree.SubElement(storey_prop, f"{{{NSMAP['bldg']}}}Storey", attrib={f"{{{NSMAP['gml']}}}id": f"UUID_{uuid.uuid4()}"})
+                        storey_elem = etree.SubElement(storey_prop, f"{{{NSMAP['bldg']}}}Storey", attrib={f"{{{NSMAP['gml']}}}id": self._new_gml_id()})
                         
                         # Add metadata
                         s_desc = getattr(storey, 'Description', None)
@@ -1652,11 +1659,12 @@ if __name__ == "__main__":
     parser.add_argument("--xoffset", type=float, default=0.0, help="Offset to shift the model in X direction (applied after georeferencing)")
     parser.add_argument("--yoffset", type=float, default=0.0, help="Offset to shift the model in Y direction (applied after georeferencing)")
     parser.add_argument("--zoffset", type=float, default=0.0, help="Offset to shift the model in Z direction (applied after georeferencing)")
+    parser.add_argument("--gml-id-prefix", default="UUID_", help="Prefix for deterministic document-order gml:id values (default: UUID_)")
     args = parser.parse_args()
 
     input_path = args.input_ifc
     output_path = args.output if args.output else os.path.splitext(input_path)[0] + ".gml"
 
-    converter = CityGMLGenerator(input_path, output_path, no_references=args.no_references, reorient_shells=args.reorient_shells, no_properties=args.no_properties, georef_oktoberfest=args.georef_oktoberfest, list_unmapped_doors_windows=args.list_unmapped_doors_and_windows, unrelated_doors_windows_in_dummy_bce=args.unrelated_doors_and_windows_in_dummy_bce, no_generic_attribute_sets=args.no_generic_attribute_sets, pset_names_as_prefixes=args.pset_names_as_prefixes, no_storeys=args.no_storeys, no_appearances=args.no_appearances, xoffset=args.xoffset, yoffset=args.yoffset, zoffset=args.zoffset)
+    converter = CityGMLGenerator(input_path, output_path, no_references=args.no_references, reorient_shells=args.reorient_shells, no_properties=args.no_properties, georef_oktoberfest=args.georef_oktoberfest, list_unmapped_doors_windows=args.list_unmapped_doors_and_windows, unrelated_doors_windows_in_dummy_bce=args.unrelated_doors_and_windows_in_dummy_bce, no_generic_attribute_sets=args.no_generic_attribute_sets, pset_names_as_prefixes=args.pset_names_as_prefixes, no_storeys=args.no_storeys, no_appearances=args.no_appearances, xoffset=args.xoffset, yoffset=args.yoffset, zoffset=args.zoffset, gml_id_prefix=args.gml_id_prefix)
     converter.generate()
     
