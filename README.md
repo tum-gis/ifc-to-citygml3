@@ -183,6 +183,7 @@ python ifc2citygml.py input_model.ifc -o output.gml --georef-oktoberfest --no-st
 |--------|-------------|---------|
 | `input_ifc` | Path to input IFC file (required) | - |
 | `-o, --output` | Output path for CityGML file | `<input>.gml` |
+| `--gml-id-prefix` | Prefix for deterministic, document-order `gml:id` values (e.g., `UUID_` or `AF_`) | `UUID_` |
 
 ### Geometry Options
 
